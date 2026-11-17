@@ -110,6 +110,12 @@ cursor:pointer;transition:.18s}
 .status__body{margin:0}
 .status.show{animation:statusIn .18s ease-out}
 @keyframes statusIn{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
+.body.drop-hover{outline:2px dashed var(--accent);outline-offset:-6px;background:var(--accent-soft)}
+.tool-label{font-size:12px;color:var(--ink-mute);margin:0 2px 0 4px;user-select:none}
+.wordcount{font-size:12px;color:var(--ink-mute);margin-left:10px;white-space:nowrap}
+#draftBar{display:none;align-items:center;gap:8px;padding:8px 12px;margin:0 0 10px;
+  border:1px solid var(--accent);border-radius:6px;background:var(--accent-soft);font-size:13px}
+#draftHint{font-size:12px;color:var(--ink-mute);margin-left:8px}
 </style>
 </head>
 <body>
@@ -177,10 +183,21 @@ cursor:pointer;transition:.18s}
           <button data-md="note">提示框</button>
           <button data-md="theorem">定理框</button>
           <button data-md="proof">证明框</button>
-          <button data-md="eq">公式块</button>
+          <span class="sep"></span>
+          <span class="tool-label">公式</span>
+          <button data-md="eqi" title="行内公式 $…$">行内</button>
+          <button data-md="eq" title="独占一行的公式块 $…$">公式块</button>
+          <button data-md="frac" title="\frac{a}{b}">分式</button>
+          <button data-md="sqrt" title="\sqrt{x}">根号</button>
+          <button data-md="sum" title="\sum_{i=1}^{n}">求和</button>
+          <button data-md="int" title="\int_a^b">积分</button>
+          <button data-md="lim" title="\lim">极限</button>
+          <button data-md="mat" title="矩阵">矩阵</button>
+          <button data-md="cases" title="分段函数">分段</button>
           <span class="sep"></span>
           <button id="btnUpload" class="hi">🖼 插入图片</button>
         </div>
+        <div id="draftBar"></div>
         <textarea class="body" id="body" placeholder="在这里写正文。空一行就是新的一段。图片可以直接拖进来或粘贴。"></textarea>
         <input type="file" id="fileInput" accept="image/*" multiple hidden>
         <div class="thumb" id="thumb"></div>
@@ -193,13 +210,16 @@ cursor:pointer;transition:.18s}
           <button class="btn" id="btnOpenLocal">在本地预览里看这篇</button>
           <button class="btn danger" id="btnDelete" style="display:none">删除这篇文章</button>
           <span style="font-size:13px;color:var(--ink-mute)" id="where"></span>
+          <span class="wordcount" id="wordcount"></span>
+          <span id="draftHint"></span>
         </div>
       </div>
 
       <div class="legend">
         小贴士：<br>
         · 想分小节就用工具栏的「小标题」，它会插入 <code>## 标题</code>。<br>
-        · 数学公式要先勾上「渲染数学公式」，然后正文里写 <code>$x^2$</code>（行内）或 <code>$$…$$</code>（独占一行）。<br>
+        · 数学公式要先勾上「渲染数学公式」，然后正文里写 <code>$x^2$</code>（行内）或 <code>$…$</code>（独占一行）。<br>
+        · <strong>图片可以直接粘贴或拖进正文框</strong>（截图后 Ctrl+V 即可），会自动上传并插入。<br>
         · 图片会自动存到 <code>static/images/</code> 并写好地址，你不用管路径。<br>
         · 文章开头那几行（标题、日期、标签……）就是所谓的 front matter，你在上面填表，工具会帮你写对格式。<br>
         · 删掉的文章不会消失，会挪到本机的 <code>.tools/trash/</code> 里，想找回随时说。
@@ -360,6 +380,10 @@ function hideStatus() {
 }
 
 function setStatus(text, kind) {
+  if (typeof clearDraft === 'function' && kind === 'ok' && /已保存|已载入|保存/.test(String(text))) {
+    /* 保存成功后草稿不再需要 */
+    try { clearDraft(); } catch (e) {}
+  }
   const el = $('status');
   const k = kind || 'info';
   el.className = 'status show ' + k;
@@ -381,6 +405,8 @@ async function boot() {
   });
   $('btnNew').addEventListener('click', newPost);
   $('btnSave').addEventListener('click', () => save(false));
+  $('body').addEventListener('input', updateWordCount);
+  updateWordCount();
   $('btnPublish').addEventListener('click', () => save(true));
   $('btnDelete').addEventListener('click', deletePost);
   $('btnPreview').addEventListener('click', () => preview(false));
@@ -401,7 +427,10 @@ async function boot() {
   $('btnSaveCopy').addEventListener('click', () => saveCopyForm(false));
   $('btnSaveCopyPub').addEventListener('click', () => saveCopyForm(true));
   // 提示浮层：按 Esc 关掉
-  document.addEventListener('keydown', (e) => {
+  bindImagePasteAndDrop();
+
+
+document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') hideStatus();
   });
   // 站点设置的子导航：侧栏按钮 → 滚动到对应区块并短暂高亮
@@ -709,6 +738,8 @@ function fillForm(data, body, file) {
   $('where').textContent = `content/${CURRENT.key}/${file || ''}`;
   $('btnDelete').style.display = 'inline-block';
   setStatus('已载入：' + (data.title || file), 'info');
+  updateWordCount();
+  offerDraftRestore(data.title, body);
 }
 
 function collect() {
@@ -914,6 +945,106 @@ function bindImageDrop() {
   });
 }
 
+/* ================= 字数统计 ================= */
+function updateWordCount() {
+  const el = $('wordcount');
+  const ta = $('body');
+  if (!el || !ta) return;
+  const v = ta.value || '';
+  const cn = (v.match(/[\u4e00-\u9fa5]/g) || []).length;
+  const en = (v.match(/[A-Za-z]+/g) || []).length;
+  const paras = v.split(/\n\s*\n/).filter((s) => s.trim()).length;
+  el.textContent = v.trim() ? `汉字 ${cn} · 英文 ${en} 词 · ${paras} 段` : '';
+}
+
+/* ================= 自动保存草稿 ================= */
+const DRAFT_KEY = 'map-writer-draft';
+
+function draftId() {
+  if (!CURRENT || !CURRENT.key) return null;
+  const f = document.querySelector('[data-k="__filename"]');
+  return CURRENT.key + '/' + (f ? f.value : '');
+}
+
+function saveDraftNow() {
+  try {
+    const id = draftId();
+    if (!id) return;
+    const ta = $('body');
+    const titleEl = document.querySelector('[data-k="title"]');
+    const body = ta ? ta.value : '';
+    const title = titleEl ? titleEl.value : '';
+    if (!String(body).trim() && !String(title).trim()) return;
+    const data = { title: title, body: body };
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ id: id, at: Date.now(), data: data }));
+    const el = $('draftHint');
+    if (el) {
+      const d = new Date();
+      el.textContent = '草稿已暂存 ' + d.toTimeString().slice(0, 5);
+    }
+  } catch (e) { /* 隐私模式等存不了，忽略 */ }
+}
+
+function clearDraft() {
+  try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+  const el = $('draftHint');
+  if (el) el.textContent = '';
+}
+
+/* 打开某篇时，若本地草稿属于同一篇且与磁盘内容不同，给一根恢复条 */
+function offerDraftRestore(diskTitle, diskBody) {
+  const el = $('draftBar');
+  if (!el) return;
+  let raw = null;
+  try { raw = localStorage.getItem(DRAFT_KEY); } catch (e) {}
+  if (!raw) { el.style.display = 'none'; return; }
+  let obj;
+  try { obj = JSON.parse(raw); } catch (e) { el.style.display = 'none'; return; }
+  if (!obj || obj.id !== draftId()) { el.style.display = 'none'; return; }
+  const d = obj.data || {};
+  if (String(d.body || '') === String(diskBody || '') && String(d.title || '') === String(diskTitle || '')) {
+    el.style.display = 'none';
+    return;
+  }
+  const when = new Date(obj.at).toLocaleString();
+  el.innerHTML = '';
+  const sp = document.createElement('span');
+  sp.textContent = '检测到 ' + when + ' 的未保存草稿。';
+  const b1 = document.createElement('button');
+  b1.className = 'btn sm primary';
+  b1.textContent = '恢复草稿';
+  b1.onclick = () => {
+    try {
+      const ta = $('body');
+      if (ta) { ta.value = d.body || ''; ta.dispatchEvent(new Event('input', { bubbles: true })); }
+      const titleEl = document.querySelector('[data-k="title"]');
+      if (titleEl) { titleEl.value = d.title || ''; titleEl.dispatchEvent(new Event('input', { bubbles: true })); }
+      updateWordCount();
+      setStatus('已恢复草稿，记得点保存。', 'ok');
+    } catch (e) { setStatus('恢复失败：' + e.message, 'err'); }
+    el.style.display = 'none';
+  };
+  const b2 = document.createElement('button');
+  b2.className = 'btn sm';
+  b2.textContent = '丢弃';
+  b2.onclick = () => { clearDraft(); el.style.display = 'none'; };
+  el.appendChild(sp); el.appendChild(b1); el.appendChild(b2);
+  el.style.display = 'flex';
+}
+
+/* Ctrl/Cmd + S 保存 */
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  if ((e.key || '').toLowerCase() !== 's') return;
+  e.preventDefault();
+  const btn = $('btnSave');
+  if (btn && btn.offsetParent !== null) save(false);
+});
+
+/* 每 10 秒自动存一次草稿；离开页面前再存一次 */
+setInterval(saveDraftNow, 10000);
+window.addEventListener('beforeunload', saveDraftNow);
+
 /* ================= 排版按钮 ================= */
 function insertAtCursor(text, wrapSelection) {
   const ta = $('body');
@@ -923,6 +1054,46 @@ function insertAtCursor(text, wrapSelection) {
   ta.value = ta.value.slice(0, s) + out + ta.value.slice(e);
   const pos = s + out.length;
   ta.focus(); ta.setSelectionRange(pos, pos);
+}
+
+/* ================= 粘贴 / 拖拽图片 ================= */
+async function handleImageFiles(files) {
+  const imgs = [...(files || [])].filter((f) => f && f.type && f.type.startsWith('image/'));
+  if (!imgs.length) return false;
+  await uploadFiles(imgs);
+  return true;
+}
+
+function bindImagePasteAndDrop() {
+  const ta = $('body');
+  if (!ta) return;
+
+  // 粘贴：从剪贴板的 items 里取图片；纯文本粘贴保持浏览器默认行为
+  ta.addEventListener('paste', async (e) => {
+    const items = [...((e.clipboardData && e.clipboardData.items) || [])];
+    const files = [];
+    for (const it of items) {
+      if (it.kind === 'file' && it.type.startsWith('image/')) {
+        const f = it.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (!files.length) return;
+    e.preventDefault();
+    setStatus('正在上传粘贴的图片…', 'info');
+    await handleImageFiles(files);
+  });
+
+  // 拖拽：dragover 必须 preventDefault，否则浏览器会直接打开图片
+  ta.addEventListener('dragover', (e) => { e.preventDefault(); ta.classList.add('drop-hover'); });
+  ta.addEventListener('dragleave', () => ta.classList.remove('drop-hover'));
+  ta.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    ta.classList.remove('drop-hover');
+    const files = [...((e.dataTransfer && e.dataTransfer.files) || [])];
+    setStatus('正在上传拖入的图片…', 'info');
+    await handleImageFiles(files);
+  });
 }
 
 function insertMarkdown(kind) {
@@ -937,7 +1108,64 @@ function insertMarkdown(kind) {
     note: () => insertAtCursor('\n{{< note type="tip" title="小提示" >}}\n在这里写提示内容\n{{< /note >}}\n'),
     theorem: () => insertAtCursor('\n{{< theorem title="定理名" number="1.1" >}}\n定理内容\n{{< /theorem >}}\n'),
     proof: () => insertAtCursor('\n{{< proof >}}\n证明过程\n{{< /proof >}}\n'),
-    eq: () => insertAtCursor('\n$$\nx^2 + y^2 = z^2\n$$\n')
+    eq: () => insertAtCursor('\n$$\nx^2 + y^2 = z^2\n$$\n'),
+    eqi: () => insertAtCursor(null, (sel) => '$' + (sel || 'a^2 + b^2 = c^2') + '$'),
+    frac: () => insertAtCursor(null, (sel) => '\\frac{' + (sel || 'a') + '}{b}'),
+    sqrt: () => insertAtCursor(null, (sel) => '\\sqrt{' + (sel || 'x') + '}'),
+    sum: () => insertAtCursor('\\sum_{i=1}^{n} a_i'),
+    prod: () => insertAtCursor('\\prod_{i=1}^{n} a_i'),
+    int: () => insertAtCursor('\\int_{a}^{b} f(x)\\,dx'),
+    lim: () => insertAtCursor('\\lim_{x \\to 0} \\frac{\\sin x}{x} = 1'),
+    mat: () => insertAtCursor('\n$$\n\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}\n$$\n'),
+    cases: () => insertAtCursor('\n$$\nf(x)=\\begin{cases} x, & x \\ge 0 \\\\ -x, & x < 0 \\end{cases}\n$$\n'),
+  };
+  (map[kind] || (() => {}))();
+}
+
+/* ================= 预览 ================= */
+async function preview(openThis) {
+  const base = (META && META.previewBase) || 'http://localhost:1313/';
+  const s = await (await fetch('/api/preview-status')).json();
+  if (!s.running) {
+    setStatus('正在启动本地预览（第一次要几秒）…', 'info');
+    await post('/api/preview-start');
+    await new Promise((r) => setTimeout(r, 4000));
+  }
+  const slug = EDITING_FILE ? EDITING_FILE.replace(/\.md$/, '') : '';
+  const url = openThis && slug ? `${base}${CURRENT.key}/${slug}/` : base;
+  window.open(url, '_blank');
+  setStatus('已打开本地预览：' + url + '\n（若显示 404：这篇文章还是草稿，或预览刚启动还没好，等两秒刷新）', 'info');
+}
+
+boot();
+</script>
+</body>
+</html>
+ + (sel || 'a^2 + b^2 = c^2') + '
+  };
+  (map[kind] || (() => {}))();
+}
+
+/* ================= 预览 ================= */
+async function preview(openThis) {
+  const base = (META && META.previewBase) || 'http://localhost:1313/';
+  const s = await (await fetch('/api/preview-status')).json();
+  if (!s.running) {
+    setStatus('正在启动本地预览（第一次要几秒）…', 'info');
+    await post('/api/preview-start');
+    await new Promise((r) => setTimeout(r, 4000));
+  }
+  const slug = EDITING_FILE ? EDITING_FILE.replace(/\.md$/, '') : '';
+  const url = openThis && slug ? `${base}${CURRENT.key}/${slug}/` : base;
+  window.open(url, '_blank');
+  setStatus('已打开本地预览：' + url + '\n（若显示 404：这篇文章还是草稿，或预览刚启动还没好，等两秒刷新）', 'info');
+}
+
+boot();
+</script>
+</body>
+</html>
+),
   };
   (map[kind] || (() => {}))();
 }
