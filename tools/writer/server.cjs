@@ -1016,6 +1016,26 @@ const server = http.createServer(async (req, res) => {
       return res.end(html);
     }
 
+    /* 前端资源：把主题的 static/vendor 直接发给写作台页面，
+       这样预览区可以复用站点自带的 KaTeX（不引任何 CDN）。 */
+    if (req.method === 'GET' && u.pathname.startsWith('/vendor/')) {
+      const rel = decodeURIComponent(u.pathname.replace(/^\/vendor\//, ''));
+      const full = path.join(ROOT, 'themes', 'map', 'static', 'vendor', rel);
+      if (full.startsWith(path.join(ROOT, 'themes', 'map', 'static', 'vendor')) &&
+          fs.existsSync(full) && fs.statSync(full).isFile()) {
+        const ext = path.extname(full).toLowerCase();
+        const CT = {
+          '.js': 'application/javascript; charset=utf-8',
+          '.css': 'text/css; charset=utf-8',
+          '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf'
+        };
+        res.writeHead(200, { 'Content-Type': CT[ext] || 'application/octet-stream', 'Cache-Control': 'max-age=86400' });
+        return res.end(fs.readFileSync(full));
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('vendor not found: ' + rel);
+    }
+
     if (req.method === 'GET' && u.pathname === '/api/meta') {
       return json(res, 200, {
         sections: listSections().map((s) => ({

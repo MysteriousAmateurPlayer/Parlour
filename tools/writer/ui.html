@@ -112,11 +112,27 @@ cursor:pointer;transition:.18s}
 @keyframes statusIn{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
 .body.drop-hover{outline:2px dashed var(--accent);outline-offset:-6px;background:var(--accent-soft)}
 .tool-label{font-size:12px;color:var(--ink-mute);margin:0 2px 0 4px;user-select:none}
+.preview-wrap{margin:12px 0 4px}
+.preview{margin-top:10px;padding:16px 18px;border:1px solid var(--line);border-radius:8px;
+  background:var(--paper,#fdfbf5);max-height:460px;overflow:auto;line-height:1.75;font-size:15px}
+.preview h3,.preview h4,.preview h5,.preview h6{margin:1.1em 0 .5em;letter-spacing:.02em}
+.preview p{margin:.6em 0}
+.preview ul,.preview ol{margin:.6em 0 .6em 1.4em}
+.preview blockquote{margin:.8em 0;padding:.4em 0 .4em 1em;border-left:3px solid var(--accent-soft);color:var(--ink-soft)}
+.preview code{background:var(--accent-soft);padding:1px 5px;border-radius:3px;font-size:.92em}
+.preview pre{background:var(--accent-soft);padding:12px;border-radius:6px;overflow:auto}
+.preview pre code{background:none;padding:0}
+.preview img{max-width:100%;border-radius:6px}
+.preview hr{border:0;border-top:1px solid var(--line);margin:1.2em 0}
+.preview-empty{color:var(--ink-mute);font-size:14px}
+.preview .katex-display{margin:.8em 0;overflow-x:auto;overflow-y:hidden}
+.preview .math-err{color:#b23;font-family:monospace}
 .wordcount{font-size:12px;color:var(--ink-mute);margin-left:10px;white-space:nowrap}
 #draftBar{display:none;align-items:center;gap:8px;padding:8px 12px;margin:0 0 10px;
   border:1px solid var(--accent);border-radius:6px;background:var(--accent-soft);font-size:13px}
 #draftHint{font-size:12px;color:var(--ink-mute);margin-left:8px}
 </style>
+  <link rel="stylesheet" href="/vendor/katex/katex.min.css">
 </head>
 <body>
 <header>
@@ -201,6 +217,10 @@ cursor:pointer;transition:.18s}
         <textarea class="body" id="body" placeholder="在这里写正文。空一行就是新的一段。图片可以直接拖进来或粘贴。"></textarea>
         <input type="file" id="fileInput" accept="image/*" multiple hidden>
         <div class="thumb" id="thumb"></div>
+        <div class="preview-wrap">
+          <button class="btn sm" id="btnPreviewToggle" type="button">👁 实时预览（点一下展开 / 收起）</button>
+          <div class="preview" id="preview" hidden></div>
+        </div>
       </div>
 
       <div class="sticky-bar">
@@ -428,6 +448,7 @@ async function boot() {
   $('btnSaveCopyPub').addEventListener('click', () => saveCopyForm(true));
   // 提示浮层：按 Esc 关掉
   bindImagePasteAndDrop();
+initPreview();
 
 
 document.addEventListener('keydown', (e) => {
@@ -1045,6 +1066,108 @@ document.addEventListener('keydown', (e) => {
 setInterval(saveDraftNow, 10000);
 window.addEventListener('beforeunload', saveDraftNow);
 
+/* ================= 实时预览 ================= */
+/* 精简 Markdown 渲染：只覆盖写作台用得到的语法，
+   顺序上先抽走代码块与公式，避免它们内部的内容被当成 Markdown 处理。 */
+function mdToHtml(src) {
+  const stash = [];
+  const keep = (html) => {
+    stash.push(html);
+    return '\u0000' + (stash.length - 1) + '\u0000';
+  };
+
+  let out = String(src || '');
+
+  // 公式：$$…$$ 先抽走，交给 KaTeX 渲染
+  out = out.replace(/\$\$([\s\S]+?)\$\$/g, (m, tex) => {
+    try { return keep(katex.renderToString(tex.trim(), { displayMode: true, throwOnError: false })); }
+    catch (e) { return keep('<span class="math-err">' + tex + '</span>'); }
+  });
+  out = out.replace(/\$([^$\n]+?)\$/g, (m, tex) => {
+    try { return keep(katex.renderToString(tex.trim(), { displayMode: false, throwOnError: false })); }
+    catch (e) { return keep('<span class="math-err">' + tex + '</span>'); }
+  });
+
+  // 代码块 / 行内代码
+  out = out.replace(/```[\w-]*\n([\s\S]*?)```/g, (m, code) => keep('<pre><code>' + escapeHtml(code) + '</code></pre>'));
+  out = out.replace(/`([^`\n]+)`/g, (m, code) => keep('<code>' + escapeHtml(code) + '</code>'));
+
+  // 段落内的危险字符先转义
+  out = escapeHtml(out);
+
+  out = out
+    .replace(/^###### (.*)$/gm, '<h6>$1</h6>')
+    .replace(/^##### (.*)$/gm, '<h5>$1</h5>')
+    .replace(/^#### (.*)$/gm, '<h4>$1</h4>')
+    .replace(/^### (.*)$/gm, '<h5>$1</h5>')
+    .replace(/^## (.*)$/gm, '<h4>$1</h4>')
+    .replace(/^# (.*)$/gm, '<h3>$1</h3>');
+
+  out = out
+    .replace(/^&gt; ?(.*)$/gm, '<blockquote>$1</blockquote>')
+    .replace(/^\s*([-*+]) (.*)$/gm, '<li>$2</li>')
+    .replace(/^\s*(\d+)\. (.*)$/gm, '<li>$2</li>')
+    .replace(/^(-{3,})$/gm, '<hr>');
+
+  out = out
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>')
+    .replace(/~~([^~]+)~~/g, '<del>$1</del>')
+    .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1" loading="lazy">')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+
+  // 段落：连续非空行合成一段
+  out = out.split(/\n\s*\n/).map((block) => {
+    const b = block.trim();
+    if (!b) return '';
+    if (/^<(h[3-6]|li|hr|pre|blockquote|div)/.test(b)) {
+      // 把连续的 <li> 包成列表
+      const wrapped = b.replace(/(<li>[\s\S]*?<\/li>)(?!\s*<li>)/g, '$1');
+      if (/^<li>/.test(b) && !/<ul>|<ol>/.test(b)) return '<ul>' + wrapped + '</ul>';
+      return wrapped;
+    }
+    return '<p>' + b.replace(/\n/g, '<br>') + '</p>';
+  }).join('\n');
+
+  // 还原暂存的片段
+  out = out.replace(/\u0000(\d+)\u0000/g, (m, i) => stash[Number(i)] || '');
+  return out;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+let previewTimer = null;
+function renderPreview() {
+  const box = $('preview');
+  const ta = $('body');
+  if (!box || !ta) return;
+  const src = ta.value || '';
+  box.innerHTML = src.trim()
+    ? mdToHtml(src)
+    : '<p class="preview-empty">正文还是空的，左边写点什么，这里会实时渲染出来。</p>';
+}
+
+function initPreview() {
+  const btn = $('btnPreviewToggle');
+  const box = $('preview');
+  if (!btn || !box) return;
+  btn.addEventListener('click', () => {
+    box.hidden = !box.hidden;
+    btn.textContent = box.hidden ? '👁 实时预览（点一下展开 / 收起）' : '🙈 收起预览';
+    if (!box.hidden) renderPreview();
+  });
+  const ta = $('body');
+  if (ta) {
+    ta.addEventListener('input', () => {
+      if (box.hidden) return;
+      if (previewTimer) clearTimeout(previewTimer);
+      previewTimer = setTimeout(renderPreview, 260);   // 防抖，别每敲一个字就重排
+    });
+  }
+}
+
 /* ================= 排版按钮 ================= */
 function insertAtCursor(text, wrapSelection) {
   const ta = $('body');
@@ -1139,6 +1262,7 @@ async function preview(openThis) {
 
 boot();
 </script>
+  <script src="/vendor/katex/katex.min.js" onerror="console.warn('KaTeX 未加载，公式将以源码显示')"></script>
 </body>
 </html>
  + (sel || 'a^2 + b^2 = c^2') + '
