@@ -112,6 +112,19 @@ cursor:pointer;transition:.18s}
 @keyframes statusIn{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
 .body.drop-hover{outline:2px dashed var(--accent);outline-offset:-6px;background:var(--accent-soft)}
 .tool-label{font-size:12px;color:var(--ink-mute);margin:0 2px 0 4px;user-select:none}
+.math-panel{margin-top:10px;padding:12px;border:1px solid var(--accent);border-radius:8px;
+  background:var(--paper,#fdfbf5);max-height:340px;overflow:auto}
+.math-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;
+  border-bottom:1px solid var(--line);padding-bottom:8px}
+.math-tab{font-size:12px;padding:3px 9px;border:1px solid var(--line);border-radius:14px;
+  background:transparent;color:var(--ink-soft);cursor:pointer}
+.math-tab.is-on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.math-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:6px}
+.math-item{font-size:16px;padding:8px 4px;border:1px solid var(--line);border-radius:6px;
+  background:var(--paper,#fff);cursor:pointer;line-height:1.1;text-align:center;
+  font-family:Georgia,'Times New Roman',serif}
+.math-item:hover{border-color:var(--accent);background:var(--accent-soft)}
+.math-item.is-block{font-size:12px}
 .preview-wrap{margin:12px 0 4px}
 .preview{margin-top:10px;padding:16px 18px;border:1px solid var(--line);border-radius:8px;
   background:var(--paper,#fdfbf5);max-height:460px;overflow:auto;line-height:1.75;font-size:15px}
@@ -202,14 +215,12 @@ cursor:pointer;transition:.18s}
           <span class="sep"></span>
           <span class="tool-label">公式</span>
           <button data-md="eqi" title="行内公式 $…$">行内</button>
-          <button data-md="eq" title="独占一行的公式块 $…$">公式块</button>
-          <button data-md="frac" title="\frac{a}{b}">分式</button>
-          <button data-md="sqrt" title="\sqrt{x}">根号</button>
-          <button data-md="sum" title="\sum_{i=1}^{n}">求和</button>
-          <button data-md="int" title="\int_a^b">积分</button>
-          <button data-md="lim" title="\lim">极限</button>
-          <button data-md="mat" title="矩阵">矩阵</button>
-          <button data-md="cases" title="分段函数">分段</button>
+          <button data-md="eq" title="独占一行的公式块 $$…$$">公式块</button>
+          <button id="btnMathPanel" class="hi" title="打开公式面板，里面有分式、根号、积分、矩阵、希腊字母等">∑ 公式面板</button>
+          <div id="mathPanel" class="math-panel" hidden>
+            <div class="math-tabs" id="mathTabs"></div>
+            <div class="math-grid" id="mathGrid"></div>
+          </div>
           <span class="sep"></span>
           <button id="btnUpload" class="hi">🖼 插入图片</button>
         </div>
@@ -449,6 +460,7 @@ async function boot() {
   // 提示浮层：按 Esc 关掉
   bindImagePasteAndDrop();
 initPreview();
+buildMathPanel();
 
 
 document.addEventListener('keydown', (e) => {
@@ -1065,6 +1077,277 @@ document.addEventListener('keydown', (e) => {
 /* 每 10 秒自动存一次草稿；离开页面前再存一次 */
 setInterval(saveDraftNow, 10000);
 window.addEventListener('beforeunload', saveDraftNow);
+
+/* ================= 公式面板 ================= */
+/* 每个条目：ins = 插入的 LaTeX（{s} 表示用选中文本替换），lb = 按钮上显示的样子。
+   覆盖到 Word 公式编辑器的主要类别：结构、大型运算符、函数、微积分、
+   关系符、箭头、集合逻辑、希腊字母、矩阵方程、装饰。 */
+const MATH_GROUPS = [
+  { id: 'struct', name: '结构', items: [
+    { lb: 'a⁄b', ins: '\\frac{ {s|a} }{ b }', title: '分式' },
+    { lb: 'a⁄b⁄c', ins: '\\dfrac{ {s|a} }{ b }', title: '大型分式' },
+    { lb: 'x²', ins: '{s|x}^{ 2 }', title: '上标' },
+    { lb: 'x₁', ins: '{s|x}_{ 1 }', title: '下标' },
+    { lb: 'x₁²', ins: '{s|x}_{ 1 }^{ 2 }', title: '上下标' },
+    { lb: '√x', ins: '\\sqrt{ {s|x} }', title: '平方根' },
+    { lb: 'ⁿ√x', ins: '\\sqrt[ n ]{ {s|x} }', title: 'n 次根' },
+    { lb: '( )', ins: '\\left( {s|x} \\right)', title: '圆括号（自适应）' },
+    { lb: '[ ]', ins: '\\left[ {s|x} \\right]', title: '方括号（自适应）' },
+    { lb: '{ }', ins: '\\left\\{ {s|x} \\right\\}', title: '花括号（自适应）' },
+    { lb: '⟨ ⟩', ins: '\\langle {s|x} \\rangle', title: '尖括号' },
+    { lb: '|x|', ins: '\\left| {s|x} \\right|', title: '绝对值' },
+    { lb: '⌊x⌋', ins: '\\lfloor {s|x} \\rfloor', title: '向下取整' },
+    { lb: '⌈x⌉', ins: '\\lceil {s|x} \\rceil', title: '向上取整' },
+    { lb: 'a≡b', ins: '{s|a} \\equiv b \\pmod{ m }', title: '同余' },
+  ]},
+  { id: 'bigop', name: '大型运算符', items: [
+    { lb: '∑', ins: '\\sum_{ i=1 }^{ n } {s|a_i}', title: '求和' },
+    { lb: '∏', ins: '\\prod_{ i=1 }^{ n } {s|a_i}', title: '连乘' },
+    { lb: '∐', ins: '\\coprod_{ i=1 }^{ n } {s|a_i}', title: '余积' },
+    { lb: '∫', ins: '\\int_{ a }^{ b } {s|f(x)}\\,dx', title: '定积分' },
+    { lb: '∬', ins: '\\iint_{ D } {s|f(x,y)}\\,dA', title: '二重积分' },
+    { lb: '∭', ins: '\\iiint_{ V } {s|f(x,y,z)}\\,dV', title: '三重积分' },
+    { lb: '∮', ins: '\\oint_{ C } {s|f(z)}\\,dz', title: '环路积分' },
+    { lb: '⋃', ins: '\\bigcup_{ i=1 }^{ n } {s|A_i}', title: '并集' },
+    { lb: '⋂', ins: '\\bigcap_{ i=1 }^{ n } {s|A_i}', title: '交集' },
+    { lb: 'lim', ins: '\\lim_{ {s|x} \\to 0 } \\frac{ \\sin x }{ x } = 1', title: '极限' },
+    { lb: 'lim sup', ins: '\\limsup_{ n \\to \\infty } {s|a_n}', title: '上极限' },
+    { lb: 'lim inf', ins: '\\liminf_{ n \\to \\infty } {s|a_n}', title: '下极限' },
+    { lb: 'max', ins: '\\max_{ {s|x} } f(x)', title: '最大值' },
+    { lb: 'min', ins: '\\min_{ {s|x} } f(x)', title: '最小值' },
+    { lb: 'arg max', ins: '\\operatorname*{arg\\,max}_{ {s|x} } f(x)', title: 'argmax' },
+  ]},
+  { id: 'func', name: '函数', items: [
+    { lb: 'sin', ins: '\\sin {s|x}', title: '正弦' },
+    { lb: 'cos', ins: '\\cos {s|x}', title: '余弦' },
+    { lb: 'tan', ins: '\\tan {s|x}', title: '正切' },
+    { lb: 'cot', ins: '\\cot {s|x}', title: '余切' },
+    { lb: 'sec', ins: '\\sec {s|x}', title: '正割' },
+    { lb: 'csc', ins: '\\csc {s|x}', title: '余割' },
+    { lb: 'arcsin', ins: '\\arcsin {s|x}', title: '反正弦' },
+    { lb: 'arccos', ins: '\\arccos {s|x}', title: '反余弦' },
+    { lb: 'arctan', ins: '\\arctan {s|x}', title: '反正切' },
+    { lb: 'sinh', ins: '\\sinh {s|x}', title: '双曲正弦' },
+    { lb: 'cosh', ins: '\\cosh {s|x}', title: '双曲余弦' },
+    { lb: 'tanh', ins: '\\tanh {s|x}', title: '双曲正切' },
+    { lb: 'log', ins: '\\log_{ {s|a} } x', title: '对数（可加底）' },
+    { lb: 'ln', ins: '\\ln {s|x}', title: '自然对数' },
+    { lb: 'lg', ins: '\\lg {s|x}', title: '常用对数' },
+    { lb: 'exp', ins: '\\exp\\left( {s|x} \\right)', title: '指数函数' },
+    { lb: 'det', ins: '\\det {s|A}', title: '行列式' },
+    { lb: 'dim', ins: '\\dim {s|V}', title: '维数' },
+    { lb: 'ker', ins: '\\ker {s|T}', title: '核' },
+    { lb: 'gcd', ins: '\\gcd({s|a,b})', title: '最大公约数' },
+  ]},
+  { id: 'calc', name: '微积分', items: [
+    { lb: "f′", ins: "{s|f}'", title: '一阶导数' },
+    { lb: 'f″', ins: "{s|f}''", title: '二阶导数' },
+    { lb: 'df⁄dx', ins: '\\frac{ d{s|f} }{ dx }', title: '导数（分式写法）' },
+    { lb: '∂f⁄∂x', ins: '\\frac{ \\partial {s|f} }{ \\partial x }', title: '偏导数' },
+    { lb: '∂²f', ins: '\\frac{ \\partial^2 {s|f} }{ \\partial x^2 }', title: '二阶偏导' },
+    { lb: '∇f', ins: '\\nabla {s|f}', title: '梯度' },
+    { lb: '∇·F', ins: '\\nabla \\cdot {s|\\mathbf{F}}', title: '散度' },
+    { lb: '∇×F', ins: '\\nabla \\times {s|\\mathbf{F}}', title: '旋度' },
+    { lb: '∇²f', ins: '\\nabla^2 {s|f}', title: '拉普拉斯算子' },
+    { lb: 'Δf', ins: '\\Delta {s|f}', title: '差分 / 增量' },
+    { lb: '∫ᵃᵇ', ins: '\\int_{ a }^{ b } {s|f(x)}\\,dx', title: '定积分' },
+    { lb: 'dx', ins: '\\,d{s|x}', title: '微分' },
+    { lb: '′', ins: "{s|}'", title: '撇号' },
+  ]},
+  { id: 'rel', name: '关系与运算', items: [
+    { lb: '±', ins: '\\pm ', title: '正负' },
+    { lb: '∓', ins: '\\mp ', title: '负正' },
+    { lb: '×', ins: '\\times ', title: '乘' },
+    { lb: '÷', ins: '\\div ', title: '除' },
+    { lb: '·', ins: '\\cdot ', title: '点乘' },
+    { lb: '∗', ins: '\\ast ', title: '星号' },
+    { lb: '∘', ins: '\\circ ', title: '复合' },
+    { lb: '≤', ins: '\\le ', title: '小于等于' },
+    { lb: '≥', ins: '\\ge ', title: '大于等于' },
+    { lb: '≠', ins: '\\ne ', title: '不等于' },
+    { lb: '≈', ins: '\\approx ', title: '约等于' },
+    { lb: '≡', ins: '\\equiv ', title: '恒等于' },
+    { lb: '∼', ins: '\\sim ', title: '相似' },
+    { lb: '≃', ins: '\\simeq ', title: '渐近相等' },
+    { lb: '≅', ins: '\\cong ', title: '全等' },
+    { lb: '≪', ins: '\\ll ', title: '远小于' },
+    { lb: '≫', ins: '\\gg ', title: '远大于' },
+    { lb: '∝', ins: '\\propto ', title: '正比于' },
+    { lb: '≺', ins: '\\prec ', title: '先于' },
+    { lb: '∴', ins: '\\therefore ', title: '所以' },
+    { lb: '∵', ins: '\\because ', title: '因为' },
+    { lb: '∞', ins: '\\infty ', title: '无穷' },
+    { lb: 'ℏ', ins: '\\hbar ', title: '约化普朗克常数' },
+    { lb: '□', ins: '\\square ', title: '证毕' },
+  ]},
+  { id: 'arrow', name: '箭头', items: [
+    { lb: '→', ins: '\\to ', title: '右箭头' },
+    { lb: '←', ins: '\\leftarrow ', title: '左箭头' },
+    { lb: '↔', ins: '\\leftrightarrow ', title: '双向箭头' },
+    { lb: '⇒', ins: '\\Rightarrow ', title: '推出' },
+    { lb: '⇐', ins: '\\Leftarrow ', title: '反向推出' },
+    { lb: '⇔', ins: '\\Leftrightarrow ', title: '等价' },
+    { lb: '↦', ins: '\\mapsto ', title: '映射到' },
+    { lb: '↑', ins: '\\uparrow ', title: '上箭头' },
+    { lb: '↓', ins: '\\downarrow ', title: '下箭头' },
+    { lb: '⇀', ins: '\\rightharpoonup ', title: '右半箭头' },
+    { lb: '⟶', ins: '\\longrightarrow ', title: '长右箭头' },
+    { lb: '⟹', ins: '\\Longrightarrow ', title: '长推出' },
+    { lb: '↗', ins: '\\nearrow ', title: '右上箭头' },
+    { lb: '↘', ins: '\\searrow ', title: '右下箭头' },
+  ]},
+  { id: 'set', name: '集合与逻辑', items: [
+    { lb: '∈', ins: '\\in ', title: '属于' },
+    { lb: '∉', ins: '\\notin ', title: '不属于' },
+    { lb: '⊂', ins: '\\subset ', title: '真子集' },
+    { lb: '⊃', ins: '\\supset ', title: '真超集' },
+    { lb: '⊆', ins: '\\subseteq ', title: '子集' },
+    { lb: '⊇', ins: '\\supseteq ', title: '超集' },
+    { lb: '∪', ins: '\\cup ', title: '并' },
+    { lb: '∩', ins: '\\cap ', title: '交' },
+    { lb: '∅', ins: '\\emptyset ', title: '空集' },
+    { lb: '∖', ins: '\\setminus ', title: '差集' },
+    { lb: '∀', ins: '\\forall ', title: '任意' },
+    { lb: '∃', ins: '\\exists ', title: '存在' },
+    { lb: '∄', ins: '\\nexists ', title: '不存在' },
+    { lb: '¬', ins: '\\neg ', title: '非' },
+    { lb: '∧', ins: '\\land ', title: '且' },
+    { lb: '∨', ins: '\\lor ', title: '或' },
+    { lb: '⊕', ins: '\\oplus ', title: '异或 / 直和' },
+    { lb: '⊗', ins: '\\otimes ', title: '张量积' },
+    { lb: '⊢', ins: '\\vdash ', title: '可证' },
+    { lb: '⊨', ins: '\\models ', title: '蕴含' },
+    { lb: 'ℵ', ins: '\\aleph ', title: '阿列夫数' },
+  ]},
+  { id: 'greek', name: '希腊字母', items: [
+    { lb: 'α', ins: '\\alpha ', title: 'alpha' },
+    { lb: 'β', ins: '\\beta ', title: 'beta' },
+    { lb: 'γ', ins: '\\gamma ', title: 'gamma' },
+    { lb: 'δ', ins: '\\delta ', title: 'delta' },
+    { lb: 'ε', ins: '\\varepsilon ', title: 'epsilon' },
+    { lb: 'ζ', ins: '\\zeta ', title: 'zeta' },
+    { lb: 'η', ins: '\\eta ', title: 'eta' },
+    { lb: 'θ', ins: '\\theta ', title: 'theta' },
+    { lb: 'ι', ins: '\\iota ', title: 'iota' },
+    { lb: 'κ', ins: '\\kappa ', title: 'kappa' },
+    { lb: 'λ', ins: '\\lambda ', title: 'lambda' },
+    { lb: 'μ', ins: '\\mu ', title: 'mu' },
+    { lb: 'ν', ins: '\\nu ', title: 'nu' },
+    { lb: 'ξ', ins: '\\xi ', title: 'xi' },
+    { lb: 'π', ins: '\\pi ', title: 'pi' },
+    { lb: 'ρ', ins: '\\rho ', title: 'rho' },
+    { lb: 'σ', ins: '\\sigma ', title: 'sigma' },
+    { lb: 'τ', ins: '\\tau ', title: 'tau' },
+    { lb: 'υ', ins: '\\upsilon ', title: 'upsilon' },
+    { lb: 'φ', ins: '\\varphi ', title: 'phi' },
+    { lb: 'χ', ins: '\\chi ', title: 'chi' },
+    { lb: 'ψ', ins: '\\psi ', title: 'psi' },
+    { lb: 'ω', ins: '\\omega ', title: 'omega' },
+    { lb: 'Γ', ins: '\\Gamma ', title: 'Gamma' },
+    { lb: 'Δ', ins: '\\Delta ', title: 'Delta' },
+    { lb: 'Θ', ins: '\\Theta ', title: 'Theta' },
+    { lb: 'Λ', ins: '\\Lambda ', title: 'Lambda' },
+    { lb: 'Ξ', ins: '\\Xi ', title: 'Xi' },
+    { lb: 'Π', ins: '\\Pi ', title: 'Pi' },
+    { lb: 'Σ', ins: '\\Sigma ', title: 'Sigma' },
+    { lb: 'Φ', ins: '\\Phi ', title: 'Phi' },
+    { lb: 'Ψ', ins: '\\Psi ', title: 'Psi' },
+    { lb: 'Ω', ins: '\\Omega ', title: 'Omega' },
+  ]},
+  { id: 'matrix', name: '矩阵与方程', items: [
+    { lb: '2×2', ins: '$$\n\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}\n$$', title: '2×2 矩阵（圆括号）', block: true },
+    { lb: '3×3', ins: '$$\n\\begin{pmatrix} a & b & c \\\\ d & e & f \\\\ g & h & i \\end{pmatrix}\n$$', title: '3×3 矩阵', block: true },
+    { lb: '[2×2]', ins: '$$\n\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix}\n$$', title: '方括号矩阵', block: true },
+    { lb: '|2×2|', ins: '$$\n\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}\n$$', title: '行列式', block: true },
+    { lb: '分段', ins: '$$\nf(x)=\\begin{cases}\n x, & x \\ge 0 \\\\\n -x, & x < 0\n\\end{cases}\n$$', title: '分段函数', block: true },
+    { lb: '方程组', ins: '$$\n\\begin{cases}\n a_1x + b_1y = c_1 \\\\\n a_2x + b_2y = c_2\n\\end{cases}\n$$', title: '方程组', block: true },
+    { lb: '对齐', ins: '$$\n\\begin{aligned}\n a &= b + c \\\\\n d &= e + f\n\\end{aligned}\n$$', title: '多行对齐', block: true },
+    { lb: '多行', ins: '$$\n\\begin{gathered}\n a = b \\\\\n c = d\n\\end{gathered}\n$$', title: '居中多行', block: true },
+    { lb: '横线', ins: '\\overline{ {s|AB} }', title: '上划线（线段）' },
+    { lb: '长横线', ins: '\\overline{ {s|AB} }', title: '同上' },
+  ]},
+  { id: 'deco', name: '装饰', items: [
+    { lb: 'x⃗', ins: '\\vec{ {s|v} }', title: '向量箭头' },
+    { lb: 'x̂', ins: '\\hat{ {s|x} }', title: '帽子（估计量）' },
+    { lb: 'x̄', ins: '\\bar{ {s|x} }', title: '横线（均值）' },
+    { lb: 'x̃', ins: '\\tilde{ {s|x} }', title: '波浪（近似）' },
+    { lb: 'ẋ', ins: '\\dot{ {s|x} }', title: '单点（一阶导）' },
+    { lb: 'ẍ', ins: '\\ddot{ {s|x} }', title: '双点（二阶导）' },
+    { lb: 'x̂', ins: '\\widehat{ {s|AB} }', title: '宽帽' },
+    { lb: 'x̃', ins: '\\widetilde{ {s|AB} }', title: '宽波浪' },
+    { lb: '下划线', ins: '\\underline{ {s|x} }', title: '下划线' },
+    { lb: '粗体', ins: '\\mathbf{ {s|A} }', title: '粗体' },
+    { lb: '斜粗', ins: '\\boldsymbol{ {s|\\alpha} }', title: '斜粗（希腊字母）' },
+    { lb: '花体', ins: '\\mathcal{ {s|F} }', title: '花体' },
+    { lb: '黑板体', ins: '\\mathbb{ {s|R} }', title: '黑板体（实数集）' },
+    { lb: '哥特体', ins: '\\mathfrak{ {s|g} }', title: '哥特体' },
+    { lb: '正体', ins: '\\mathrm{ {s|d} }', title: '正体' },
+    { lb: '文本', ins: '\\text{ {s|文字} }', title: '公式里插文字' },
+  ]},
+];
+
+function buildMathPanel() {
+  const tabs = $('mathTabs');
+  const grid = $('mathGrid');
+  if (!tabs || !grid) return;
+
+  let active = MATH_GROUPS[0].id;
+
+  function paintTabs() {
+    tabs.innerHTML = '';
+    MATH_GROUPS.forEach((g) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = g.name;
+      b.className = g.id === active ? 'math-tab is-on' : 'math-tab';
+      b.onclick = () => { active = g.id; paintTabs(); paintGrid(); };
+      tabs.appendChild(b);
+    });
+  }
+
+  function paintGrid() {
+    const g = MATH_GROUPS.find((x) => x.id === active) || MATH_GROUPS[0];
+    grid.innerHTML = '';
+    g.items.forEach((it) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'math-item' + (it.block ? ' is-block' : '');
+      b.textContent = it.lb;
+      b.title = it.title || '';
+      b.onclick = () => {
+        const ta = $('body');
+        const s0 = ta.selectionStart, e0 = ta.selectionEnd;
+        const sel = ta.value.slice(s0, e0);
+        // {s} 换成选中内容；{s|默认值} 换成选中内容，没有选中就用默认值
+        let out = it.ins.replace(/\{s\|([^}]*)\}/g, (m, dflt) => sel || dflt);
+        out = out.replace(/\{s\}/g, () => sel);
+        const needWrap = it.block && !/\n\s*\$\$/.test(ta.value.slice(Math.max(0, s0 - 2), s0));
+        const text = needWrap ? '\n' + out + '\n' : out;
+        ta.value = ta.value.slice(0, s0) + text + ta.value.slice(e0);
+        const pos = s0 + text.length;
+        ta.focus();
+        ta.setSelectionRange(pos, pos);
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      grid.appendChild(b);
+    });
+  }
+
+  paintTabs();
+  paintGrid();
+
+  const btn = $('btnMathPanel');
+  const panel = $('mathPanel');
+  if (btn && panel) {
+    btn.addEventListener('click', () => { panel.hidden = !panel.hidden; });
+    // 点面板外面收起
+    document.addEventListener('mousedown', (e) => {
+      if (panel.hidden) return;
+      if (panel.contains(e.target) || btn.contains(e.target)) return;
+      panel.hidden = true;
+    });
+  }
+}
 
 /* ================= 实时预览 ================= */
 /* 精简 Markdown 渲染：只覆盖写作台用得到的语法，
