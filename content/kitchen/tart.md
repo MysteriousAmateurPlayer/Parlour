@@ -5,6 +5,7 @@ servings: 2
 prep_time: 10
 cook_time: 20
 difficulty: "中等"
+source: "https://www.bilibili.com/video/BV1bj411X7QM"
 recipe:
   - name: "低筋面粉"
     amount: 150g
