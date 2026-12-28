@@ -5,6 +5,7 @@ servings: 2
 prep_time: 20
 cook_time: 150
 difficulty: "中等"
+source: "https://www.bilibili.com/video/BV1bj411X7QM"
 recipe:
   - name: "柠檬汁"
     amount: 50g
