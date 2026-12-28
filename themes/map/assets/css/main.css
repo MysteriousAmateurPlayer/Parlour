@@ -3137,3 +3137,59 @@ html[data-theme="light"] .arm3d { opacity: 1; }
   transform: translateY(-50%);
   opacity: 0.95;
 }
+
+/* ---------- 另一个维度：加密层（密码门） ---------- */
+.seal{
+  max-width: 560px;
+  margin: clamp(2rem, 6vw, 4rem) auto;
+  padding: clamp(1.6rem, 4vw, 2.4rem);
+  border: 1px solid var(--line, rgba(0,0,0,.12));
+  border-radius: 10px;
+  background: var(--paper, #fdfbf5);
+  text-align: center;
+}
+.seal__kicker{
+  font-size: .72rem;
+  letter-spacing: .22em;
+  text-transform: uppercase;
+  opacity: .55;
+  margin: 0 0 .6rem;
+}
+.seal__title{
+  font-size: clamp(1.1rem, 2.4vw, 1.35rem);
+  margin: 0 0 .8rem;
+  font-weight: 600;
+}
+.seal__hint{
+  font-size: .9rem;
+  line-height: 1.8;
+  opacity: .75;
+  margin: 0 0 1.4rem;
+}
+.seal__row{
+  display: flex;
+  gap: .6rem;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.seal__input{
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: .6rem .9rem;
+  font-size: 1rem;
+  border: 1px solid var(--line, rgba(0,0,0,.18));
+  border-radius: 6px;
+  background: #fff;
+  font-family: inherit;
+}
+.seal__input:focus{
+  outline: 2px solid var(--accent, #8a6a34);
+  outline-offset: 1px;
+}
+.seal__go{ white-space: nowrap; }
+.seal__msg{
+  min-height: 1.4em;
+  margin: .9rem 0 0;
+  font-size: .86rem;
+  color: #b23;
+}
